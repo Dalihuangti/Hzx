@@ -1,0 +1,47 @@
+{
+  "companies": [
+    {
+      "name": "大金重工",
+      "code": "002487",
+      "orgId": "9900014996",
+      "column": "szse",
+      "plate": "sz"
+    },
+    {
+      "name": "燕东微",
+      "code": "688172",
+      "orgId": "9900053758",
+      "column": "sse",
+      "plate": "sh"
+    }
+  ],
+  "lookback_days": 30,
+  "max_text_chars_per_announcement": 7000,
+  "max_total_text_chars_per_company": 35000,
+  "llm": {
+    "base_url": "https://api.deepseek.com/chat/completions",
+    "model": "deepseek-chat",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "timeout_seconds": 120,
+    "temperature": 0.3
+  },
+  "rss": {
+    "title": "巨潮资讯 A 股动态简报（大金重工 / 燕东微）",
+    "link": "https://dalihuangti.github.io/Hzx/feed.xml",
+    "description": "基于巨潮资讯网公开公告的 AI 初步分析简报"
+  },
+  "email": {
+    "enabled": true,
+    "smtp_host_env": "SMTP_HOST",
+    "smtp_port_env": "SMTP_PORT",
+    "smtp_user_env": "SMTP_USER",
+    "smtp_pass_env": "SMTP_PASS",
+    "mail_from_env": "MAIL_FROM",
+    "mail_to_env": "MAIL_TO"
+  },
+  "webhook": {
+    "enabled": true,
+    "url_env": "WEBHOOK_URL",
+    "format": "generic"
+  }
+}

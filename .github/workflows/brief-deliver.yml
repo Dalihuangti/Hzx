@@ -1,0 +1,42 @@
+name: CNINFO Brief - Deliver (08:00 Asia/Shanghai)
+
+on:
+  schedule:
+    # 00:00 UTC = 08:00 Asia/Shanghai
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Deliver today's report (analyze first if missing)
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: python3 run_brief.py --deliver-only
+
+      - name: Commit state/report changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports site
+          if [ -f data/state.json ]; then git add data/state.json; fi
+          git diff --cached --quiet || git commit -m "chore: deliver CNINFO brief ($(date -u +%Y-%m-%d))"
+          git pull --rebase origin "${GITHUB_REF_NAME:-main}" || true
+          git push

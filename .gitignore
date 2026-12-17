@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+.DS_Store
+runtime/
+data/pdfs/
+data/text/
+data/announcements_*.json
+data/fetch.log
+data/state.json.tmp

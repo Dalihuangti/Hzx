@@ -1,0 +1,4 @@
+# Only needed when using a system Python instead of the bundled runtime.
+# The Windows portable runtime inside runtime/python already works with pypdf
+# vendored under vendor/pypdf; no network installation is required.
+pypdf>=6.0
