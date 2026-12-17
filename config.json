@@ -5,14 +5,18 @@
       "code": "002487",
       "orgId": "9900014996",
       "column": "szse",
-      "plate": "sz"
+      "plate": "sz",
+      "secid": "0.002487",
+      "benchmark": { "name": "风电设备", "secid": "90.BK1032" }
     },
     {
       "name": "燕东微",
       "code": "688172",
       "orgId": "9900053758",
       "column": "sse",
-      "plate": "sh"
+      "plate": "sh",
+      "secid": "1.688172",
+      "benchmark": { "name": "半导体", "secid": "90.BK1036" }
     }
   ],
   "lookback_days": 30,
@@ -43,5 +47,13 @@
     "enabled": true,
     "url_env": "WEBHOOK_URL",
     "format": "generic"
+  },
+  "market": {
+    "enabled": true,
+    "period_days": 90,
+    "peers": [
+      { "name": "中芯国际", "secid": "1.688981" },
+      { "name": "华虹公司", "secid": "1.688347" }
+    ]
   }
 }

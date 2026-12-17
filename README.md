@@ -11,6 +11,7 @@ cninfo-brief/
 ├─ run.cmd / run.sh              本地手动运行入口
 ├─ run_brief.py                  主流程：抓取 → 提取文本 → AI 分析 → 报告/HTML/RSS → 邮件/Webhook
 ├─ fetch_cninfo.py               巨潮资讯公告查询（公开接口，无需 Key）
+├─ market_data.py                东方财富公开行情/板块数据（可选，失败不阻塞）
 ├─ download_text.py              下载公告 PDF 并用内置 pypdf 提取文本
 ├─ config.json                   公司、回溯天数、模型、邮件与 Webhook 配置
 ├─ .env.example                  本地测试用的环境变量模板
@@ -22,7 +23,7 @@ cninfo-brief/
 │  ├─ brief-deliver.yml          北京时间 08:00 自动投递（缺当天报告会先补分析）
 │  └─ pages.yml                  把 site/ 发布到 GitHub Pages（RSS 订阅源）
 ├─ data/                         公告 JSON、PDF、提取文本、增量状态 state.json
-├─ reports/                      Markdown 简报（当前含 2026-12-16 首份报告）
+├─ reports/                      Markdown 简报（当前含 2026-12-17 完整研究跟踪报告）
 └─ site/                         生成的 HTML 与 Atom/RSS 订阅源 feed.xml
 ```
 
@@ -120,5 +121,6 @@ run.cmd --deliver-only
 
 ## 输出说明
 
+- 分析采用机构研究底稿框架：财务与经营、业务与行业、公司治理与股本、估值与风险四个维度；大金重工按“合同→交付→毛利→回款”核对，燕东微按“产线投产→利用率→毛利率→现金流”核对，并加入市场相对表现和跟踪表。
 - 数据来自巨潮资讯网公开公告，不保证实时；PDF 解析可能因版式产生误差。
 - 输出为基于公开信息的初步分析，不构成投资建议。

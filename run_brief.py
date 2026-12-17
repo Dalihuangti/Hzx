@@ -22,6 +22,7 @@ from urllib.parse import urljoin
 
 from download_text import PDF_DIR, TEXT_DIR, download, extract
 from fetch_cninfo import DATA_DIR, TZ, dedupe, normalize, query_announcements
+from market_data import build_market_snapshot
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
@@ -142,7 +143,10 @@ def clip_text(text: str, max_chars: int) -> str:
     return "".join(chunks)[:max_chars]
 
 
-def build_prompt(company_sections: list[tuple[dict, list[dict]]]) -> list[dict[str, str]]:
+def build_prompt(
+    company_sections: list[tuple[dict, list[dict]]],
+    market_snapshot: dict | None = None,
+) -> list[dict[str, str]]:
     parts: list[str] = []
     for company, items in company_sections:
         parts.append(f"\n## {company['name']}（{company['code']}）\n")
@@ -159,20 +163,42 @@ def build_prompt(company_sections: list[tuple[dict, list[dict]]]) -> list[dict[s
             )
 
     system = (
-        "你是一名严谨的 A 股公开信息分析助理。请只基于给出的巨潮资讯网公告内容进行分析，"
-        "不要编造未披露的数据。必须区分“公告事实”与“分析推断”，重要结论尽量标注公告日期和标题。"
+        "你是一名严谨的 A 股投资研究助理，遵循机构研究底稿流程：从财务与经营、"
+        "业务与行业、公司治理与股本、估值与风险四个维度分析，并且只基于给定资料，"
+        "不要编造未披露的数据。必须区分“公告事实”与“分析推断”，重要结论标注来源日期和公告标题；"
+        "未披露或未获取的数据明确写为“未知/待核实”。"
     )
     user = (
-        "请基于以下巨潮资讯网公告，撰写一份中文《A股公司近期动态初步分析简报》。\n"
+        "请基于以下巨潮资讯网公告与市场数据，撰写一份中文《A股公司投资研究与动态跟踪报告》。\n"
         "要求：\n"
-        "1. 分别分析大金重工、燕东微的近期动态；没有新公告的公司可以简略说明。\n"
-        "2. 每家公司包含：近期动态概览、关键财务/经营数据、重要事项、初步判断与后续关注点、风险提示。\n"
-        "3. 数据要注明报告期/日期；对比数据要说明同比/环比口径；不要把预测写成事实。\n"
-        "4. 最后给出两家公司动态的简要对比总结（若都分析）。\n"
-        "5. 末尾注明：本简报基于公开公告，不构成投资建议。\n"
-        "6. 使用 Markdown 格式，标题层级清晰，语言简洁客观。\n\n"
+        "1. 研究框架：按以下四个维度组织每家公司：\n"
+        "   (a) 财务与经营：营业收入、毛利率、归母/扣非净利润、经营现金流与净利润匹配度、"
+        "应收账款/合同资产/存货/合同负债、资本开支、折旧、有息负债、融资与现金状况；"
+        "不能只看利润增速，需说明盈利质量与现金流是否匹配。\n"
+        "   (b) 业务与行业：主要产品、客户与供应商集中度、订单/产能/交付、行业供需、技术迭代与政策；"
+        "严格区分正式合同、中标/框架协议与实际交付、收入确认、回款；结合行业信息验证，无法验证的写“待核实”。\n"
+        "   (c) 公司治理与股本：控股股东/高管增减持、股权质押、限售解禁、再融资、股权激励、"
+        "关联交易、诉讼、审计意见/审计机构变更、回购与分红。\n"
+        "   (d) 估值与风险：结合给出的行情/基准表现，评价相对强弱；给出乐观/基准/悲观情景及触发条件、"
+        "证伪信号与风险提示；不给出确定性目标价，不把预测当事实。\n"
+        "2. 公司专属重点：\n"
+        "   - 大金重工：沿“合同→交付→毛利→回款”逐项核对订单能否转化为收入和现金流；"
+        "关注海上风电项目、产能利用率、海外占比、汇率、贸易政策、原材料/运输对毛利率的影响。\n"
+        "   - 燕东微：沿“产线投产→产能利用率→毛利率→现金流”核对；关注 12 英寸爬坡、折旧、"
+        "资本开支与融资需求、产品结构、客户认证/集中度、行业景气与价格；扩产不等于短期利润同步增加。\n"
+        "3. 每家公司必须包含一个“跟踪表”，列为：跟踪指标｜最新数据｜来源与日期｜与预期差异｜"
+        "对投资逻辑的影响｜下一步验证事项。\n"
+        "4. 给出两家公司的对比总结：股价相对行业强弱、行业需求变化、业绩能否验证市场预期。\n"
+        "5. 报告末尾注明：本报告基于公开公告与公开市场数据整理，不构成投资建议。\n"
+        "6. 使用 Markdown 格式（可使用表格），标题清晰、语言客观。\n\n"
         "以下是公告资料：\n" + "".join(parts)
     )
+    if market_snapshot:
+        user += (
+            "\n\n## 市场数据（东方财富公开行情，前复权）\n"
+            + json.dumps(market_snapshot, ensure_ascii=False, indent=2)
+            + "\n注意：以上行情/估值数据仅作参考，若与最新收盘或公告不一致请以公告和行情原始页面为准。"
+        )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -215,12 +241,35 @@ def md_to_html(md: str) -> str:
     lines = md.splitlines()
     out: list[str] = []
     in_list = False
-    for raw in lines:
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
         line = raw.rstrip()
         if not line:
             if in_list:
                 out.append("</ul>")
                 in_list = False
+            i += 1
+            continue
+        # Markdown pipe table (header + separator + body rows)
+        if line.lstrip().startswith("|") and i + 1 < len(lines) and re.match(
+            r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$", lines[i + 1]
+        ):
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            def cells(row: str) -> list[str]:
+                return [c.strip() for c in row.strip().strip("|").split("|")]
+            header = cells(line)
+            i += 2
+            body_rows: list[list[str]] = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                body_rows.append(cells(lines[i]))
+                i += 1
+            out.append("<table><thead><tr>" + "".join(f"<th>{inline_md(c)}</th>" for c in header) + "</tr></thead><tbody>")
+            for row in body_rows:
+                out.append("<tr>" + "".join(f"<td>{inline_md(c)}</td>" for c in row) + "</tr>")
+            out.append("</tbody></table>")
             continue
         heading = re.match(r"^(#{1,4})\s+(.*)$", line)
         if heading:
@@ -229,17 +278,20 @@ def md_to_html(md: str) -> str:
                 in_list = False
             level = len(heading.group(1))
             out.append(f"<h{level}>{html.escape(heading.group(2))}</h{level}>")
+            i += 1
             continue
         if line.startswith(("- ", "* ")):
             if not in_list:
                 out.append("<ul>")
                 in_list = True
             out.append(f"<li>{inline_md(line[2:])}</li>")
+            i += 1
             continue
         if in_list:
             out.append("</ul>")
             in_list = False
         out.append(f"<p>{inline_md(line)}</p>")
+        i += 1
     if in_list:
         out.append("</ul>")
     body = "\n".join(out)
@@ -249,7 +301,10 @@ def md_to_html(md: str) -> str:
         "<style>body{max-width:860px;margin:2rem auto;padding:0 1rem;"
         "font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;line-height:1.7;color:#1f2937}"
         "h1{font-size:1.7rem}h2{border-bottom:1px solid #e5e7eb;padding-bottom:.3rem}"
-        "li{margin:.3rem 0}code{background:#f3f4f6;padding:.1rem .3rem;border-radius:4px}</style>"
+        "li{margin:.3rem 0}code{background:#f3f4f6;padding:.1rem .3rem;border-radius:4px}"
+        "table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.92rem}"
+        "th,td{border:1px solid #d1d5db;padding:.45rem .55rem;text-align:left;vertical-align:top}"
+        "th{background:#f3f4f6}</style>"
         "</head><body>" + body + "</body></html>"
     )
 
@@ -258,6 +313,11 @@ def inline_md(text: str) -> str:
     escaped = html.escape(text)
     escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
     escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
+    escaped = re.sub(
+        r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
+        r'<a href="\2" target="_blank" rel="noopener">\1</a>',
+        escaped,
+    )
     return escaped
 
 
@@ -529,7 +589,10 @@ def main() -> int:
             save_state(state)
         return 0
 
-    messages = build_prompt(company_sections)
+    market_snapshot = build_market_snapshot(config)
+    if market_snapshot:
+        print("market snapshot fetched")
+    messages = build_prompt(company_sections, market_snapshot)
     if args.dry_run:
         total = sum(len(m["content"]) for m in messages)
         print(f"dry-run: prompt chars={total}")

@@ -60,9 +60,10 @@ def _request(url: str, data: dict[str, str] | None = None, timeout: int = 30) ->
         return resp.read()
 
 
-def query_announcements(company: dict[str, str], start: str, end: str, page_size: int = 100) -> list[dict]:
+def query_announcements(company: dict[str, str], start: str, end: str, page_size: int = 30) -> list[dict]:
     all_items: list[dict] = []
     page = 1
+    seen_pages: set[tuple[str, ...]] = set()
     while True:
         payload = {
             "pageNum": str(page),
@@ -85,6 +86,12 @@ def query_announcements(company: dict[str, str], start: str, end: str, page_size
         raw = _request(CNINFO_QUERY, payload)
         data = json.loads(raw.decode("utf-8"))
         items = data.get("announcements") or []
+        # CNINFO caps pageSize at 30 and repeats page 1 when a larger size is
+        # requested; guard against that to avoid an infinite duplicate loop.
+        page_key = tuple(str(x.get("announcementId")) for x in items)
+        if page_key in seen_pages:
+            break
+        seen_pages.add(page_key)
         all_items.extend(items)
         total = int(data.get("totalRecordNum") or data.get("totalAnnouncement") or 0)
         if not items or len(all_items) >= total:
