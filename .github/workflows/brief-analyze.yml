@@ -30,6 +30,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add reports site
           if [ -f data/state.json ]; then git add data/state.json; fi
+          if [ -f data/cninfo_brief.db ]; then git add data/cninfo_brief.db; fi
           git diff --cached --quiet || git commit -m "chore: update CNINFO brief ($(date -u +%Y-%m-%d))"
           git pull --rebase origin "${GITHUB_REF_NAME:-main}" || true
           git push

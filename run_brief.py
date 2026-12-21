@@ -23,6 +23,7 @@ from urllib.parse import urljoin
 from download_text import PDF_DIR, TEXT_DIR, download, extract
 from fetch_cninfo import DATA_DIR, TZ, dedupe, normalize, query_announcements
 from market_data import build_market_snapshot
+import store
 
 ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.json"
@@ -198,6 +199,55 @@ def build_prompt(
             "\n\n## 市场数据（东方财富公开行情，前复权）\n"
             + json.dumps(market_snapshot, ensure_ascii=False, indent=2)
             + "\n注意：以上行情/估值数据仅作参考，若与最新收盘或公告不一致请以公告和行情原始页面为准。"
+        )
+    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
+
+
+def build_incremental_prompt(
+    company_sections: list[tuple[dict, list[dict]]],
+    market_snapshot: dict | None,
+    context: str,
+    db_summary: dict,
+) -> list[dict[str, str]]:
+    """Prompt for a short daily delta report based only on new DB records."""
+    parts: list[str] = []
+    for company, items in company_sections:
+        parts.append(f"\n## {company['name']}（{company['code']}）新增记录\n")
+        for item in sorted(items, key=lambda x: x["date"], reverse=True):
+            parts.append(
+                f"- {item['date']} {item['title']}（id={item['announcementId']}）\n"
+            )
+        parts.append("\n新增公告节选：\n")
+        for item in sorted(items, key=lambda x: x["date"], reverse=True):
+            text = item.get("_excerpt") or ""
+            if text:
+                parts.append(
+                    f"\n### [{item['date']}] {item['title']}（id={item['announcementId']}）\n{text}\n"
+                )
+    system = (
+        "你是一名严谨的 A 股投资研究助理。请只基于本次新增公告/数据撰写简短增量更新，"
+        "参考已有研究结论但不要重复完整历史，区分公告事实与推断，未披露数据写“未知/待核实”。"
+    )
+    user = (
+        "请撰写一份**简短的每日增量更新报告**（约 600—1200 字，Markdown）。\n"
+        "要求：\n"
+        "1. 只分析本次新增的公告/数据，重点说明：新增事实（日期、公告标题、关键数字）、"
+        "对之前投资逻辑或跟踪指标的影响、下一步验证事项；\n"
+        "2. 某家公司没有新增内容时一句话说明即可，不要重复历史财务数据；\n"
+        "3. 如果市场数据有更新，可用一两句话说明相对行业表现；\n"
+        "4. 可保留一个精简跟踪表（仅列发生变化或需重点跟踪的指标）；\n"
+        "5. 末尾注明：本报告基于公开公告与公开市场数据整理，不构成投资建议。\n\n"
+        "【历史报告摘要（仅作背景，不要复述）】\n"
+        + (context[:5000] if context else "无")
+        + "\n\n【数据库统计】\n"
+        + json.dumps(db_summary, ensure_ascii=False, indent=2)
+        + "\n\n【本次新增资料】\n"
+        + "".join(parts)
+    )
+    if market_snapshot:
+        user += (
+            "\n\n【市场数据（最新）】\n"
+            + json.dumps(market_snapshot, ensure_ascii=False, indent=2)
         )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
@@ -442,13 +492,15 @@ def deliver_report(
     *,
     no_email: bool = False,
     no_deliver: bool = False,
+    content_text: str | None = None,
+    subject_suffix: str = "",
 ) -> bool:
     """Send one existing Markdown report via enabled channels. Returns whether delivered."""
     if no_deliver:
         return False
-    analysis = path.read_text(encoding="utf-8")
+    analysis = content_text if content_text is not None else path.read_text(encoding="utf-8")
     title = report_title(analysis, path.stem)
-    subject = f"巨潮资讯动态简报 {path.stem[:10]}"
+    subject = f"巨潮资讯动态简报 {path.stem[:10]}{subject_suffix}"
     delivered = False
     email_cfg = config.get("email", {})
     if not no_email and email_cfg.get("enabled"):
@@ -477,7 +529,7 @@ def deliver_report(
     return delivered
 
 
-def main() -> int:
+def _legacy_main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--days", type=int, help="lookback days (default from config)")
     parser.add_argument("--force", action="store_true", help="ignore processed state and analyze all fetched items")
@@ -622,6 +674,242 @@ def main() -> int:
     if delivered:
         state["last_delivered"] = today_str
         save_state(state)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=int, help="lookback days (default from config)")
+    parser.add_argument("--force", action="store_true", help="ignore processed flag and analyze all fetched items")
+    parser.add_argument(
+        "--mode",
+        choices=["auto", "full", "incremental"],
+        default="auto",
+        help="auto: incremental after a full baseline exists, otherwise full",
+    )
+    parser.add_argument("--no-email", action="store_true", help="do not send email even if enabled")
+    parser.add_argument("--no-deliver", action="store_true", help="do not send email or webhook")
+    parser.add_argument("--deliver-only", action="store_true", help="deliver full package first time, then today's report; analyze if missing")
+    parser.add_argument("--force-deliver", action="store_true", help="send even if today's report was already delivered")
+    parser.add_argument("--render-only", action="store_true", help="only rebuild site/feed from existing reports")
+    parser.add_argument("--dry-run", action="store_true", help="fetch/extract and print prompt size without calling LLM")
+    args = parser.parse_args()
+
+    load_dotenv_file()
+    config = load_config()
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    if args.render_only:
+        rebuild_site(config)
+        print("rebuilt site/feed.xml")
+        return 0
+
+    conn = store.connect()
+    store.init_db(conn)
+    state = load_state()
+    today_str = dt.datetime.now(TZ).strftime("%Y-%m-%d")
+    today_report = REPORT_DIR / f"{today_str}.md"
+
+    # First delivery sends the complete baseline report package. If a newer
+    # incremental report already exists for today, append it to the same send.
+    if args.deliver_only and not state.get("initial_delivered"):
+        full_rel = store.latest_full_report(conn)
+        full_path = (ROOT / full_rel) if full_rel else None
+        if full_path and full_path.exists():
+            content = full_path.read_text(encoding="utf-8")
+            extra_dates: list[str] = []
+            if today_report.exists() and today_report.resolve() != full_path.resolve():
+                row_today = store.get_report_row(conn, today_str)
+                if row_today is None or row_today.get("report_type") not in ("full", "no_update"):
+                    content = (
+                        content.rstrip()
+                        + f"\n\n---\n\n# 最新增量更新（{today_str}）\n\n"
+                        + today_report.read_text(encoding="utf-8")
+                    )
+                    extra_dates.append(today_str)
+            try:
+                delivered = deliver_report(
+                    config,
+                    full_path,
+                    content_text=content,
+                    subject_suffix="（完整版）",
+                    no_email=args.no_email,
+                    no_deliver=args.no_deliver,
+                )
+            except Exception as exc:  # noqa: BLE001
+                print(f"delivery failed: {exc}", file=sys.stderr)
+                return 1
+            if delivered:
+                state["initial_delivered"] = True
+                state["last_delivered"] = today_str if extra_dates else full_path.stem[:10]
+                save_state(state)
+                store.mark_report_delivered(conn, full_path.stem[:10])
+                for d in extra_dates:
+                    store.mark_report_delivered(conn, d)
+            return 0
+        print("no baseline full report found; continue with analysis")
+
+    if args.deliver_only and today_report.exists():
+        if state.get("last_delivered") == today_str and not args.force_deliver:
+            print(f"{today_str} report already delivered; skip (use --force-deliver to resend)")
+            return 0
+        row_today = store.get_report_row(conn, today_str)
+        suffix = "（完整版）" if row_today and row_today.get("report_type") == "full" else "（每日增量）"
+        if row_today and row_today.get("report_type") == "no_update":
+            suffix = ""
+        try:
+            delivered = deliver_report(
+                config, today_report, no_email=args.no_email, no_deliver=args.no_deliver, subject_suffix=suffix
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"delivery failed: {exc}", file=sys.stderr)
+            return 1
+        if delivered:
+            state["last_delivered"] = today_str
+            state["initial_delivered"] = True
+            save_state(state)
+            store.mark_report_delivered(conn, today_str)
+        return 0
+
+    if args.deliver_only:
+        print(f"no report for {today_str}; running incremental analysis first")
+
+    mode = args.mode
+    if mode == "auto":
+        mode = "incremental" if store.latest_full_report(conn) else "full"
+
+    days = args.days or config.get("lookback_days", 30)
+    end = dt.datetime.now(TZ).date()
+    start = end - dt.timedelta(days=days)
+    max_per_item = config.get("max_text_chars_per_announcement", 7000)
+    max_per_company = config.get("max_total_text_chars_per_company", 35000)
+    codes = [c["code"] for c in config["companies"]]
+
+    company_sections: list[tuple[dict, list[dict]]] = []
+    selected_ids: list[str] = []
+    for company in config["companies"]:
+        raw_items = query_announcements(company, start.isoformat(), end.isoformat())
+        items = dedupe([normalize(x) for x in raw_items])
+        items.sort(key=lambda x: (x["date"], x["announcementId"]), reverse=True)
+        store.upsert_announcements(conn, items, today_str)
+        store.record_daily_stats(conn, today_str, company["code"], len(items))
+        if args.force or mode == "full":
+            selected = items
+        else:
+            selected = store.get_unprocessed(conn, company["code"])
+        if not selected:
+            print(f"{company['name']}: no new announcements in {start}~{end}")
+            continue
+        print(f"{company['name']}: {len(selected)} new/unprocessed announcements")
+        budget = max_per_company
+        enriched: list[dict] = []
+        for item in selected:
+            copy = dict(item)
+            if budget > 0:
+                text = get_text(item)
+                if text:
+                    store.save_text(conn, item["announcementId"], text)
+                excerpt = clip_text(text, min(max_per_item, budget))
+                copy["_excerpt"] = excerpt
+                budget -= len(excerpt)
+            enriched.append(copy)
+            selected_ids.append(item["announcementId"])
+        company_sections.append((company, enriched))
+
+    if not company_sections:
+        if args.dry_run:
+            print("nothing new to analyze")
+            return 0
+        print("nothing new to analyze; preparing daily no-update notice")
+        report_path = today_report
+        if not report_path.exists():
+            previous = sorted(REPORT_DIR.glob("*.md"), reverse=True)
+            previous_hint = ""
+            if previous:
+                previous_hint = f"\n最近一份分析报告：`{previous[0].name}`。\n"
+            body = (
+                f"# 巨潮资讯每日增量更新（{today_str}）\n\n"
+                f"今日（{today_str}）巨潮资讯网数据库未检索到大金重工（002487）、"
+                f"燕东微（688172）的新增公告，暂无需要更新的动态。\n"
+                f"{previous_hint}\n"
+                "> 本简报基于公开公告，不构成投资建议。\n"
+            )
+            report_path.write_text(body, encoding="utf-8")
+            print(f"report saved: {report_path}")
+        store.record_report(conn, today_str, "no_update", f"reports/{today_str}.md", 0)
+        rebuild_site(config)
+        state["last_run"] = dt.datetime.now(TZ).isoformat()
+        save_state(state)
+        try:
+            delivered = deliver_report(
+                config, report_path, no_email=args.no_email, no_deliver=args.no_deliver
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"delivery failed: {exc}", file=sys.stderr)
+            return 1
+        if delivered:
+            state["last_delivered"] = today_str
+            state["initial_delivered"] = True
+            save_state(state)
+            store.mark_report_delivered(conn, today_str)
+        return 0
+
+    market_snapshot = build_market_snapshot(config)
+    if market_snapshot:
+        print("market snapshot fetched")
+        store.save_market_snapshot(conn, market_snapshot)
+
+    if mode == "full":
+        messages = build_prompt(company_sections, market_snapshot)
+        report_type = "full"
+        subject_suffix = "（完整版）"
+    else:
+        context = store.latest_report_context(conn)
+        db_summary = store.get_db_summary(conn, codes)
+        messages = build_incremental_prompt(company_sections, market_snapshot, context, db_summary)
+        report_type = "incremental"
+        subject_suffix = "（每日增量）"
+
+    if args.dry_run:
+        total = sum(len(m["content"]) for m in messages)
+        print(f"dry-run: prompt chars={total} (mode={report_type})")
+        return 0
+
+    analysis = call_llm(config, messages)
+    if not analysis.startswith("#"):
+        if report_type == "full":
+            analysis = f"# 大金重工与燕东微投资研究与动态跟踪报告（{today_str}）\n\n{analysis}"
+        else:
+            analysis = f"# 巨潮资讯每日增量更新（{today_str}）\n\n{analysis}"
+    report_path = today_report
+    report_path.write_text(analysis + "\n", encoding="utf-8")
+    rebuild_site(config)
+    print(f"report saved: {report_path}")
+    print(f"feed saved: {SITE_DIR / 'feed.xml'}")
+
+    store.mark_processed(conn, selected_ids, today_str)
+    store.record_report(conn, today_str, report_type, f"reports/{today_str}.md", len(selected_ids))
+    updated_processed = set(state.get("processed", [])) | set(selected_ids)
+    state["processed"] = sorted(updated_processed)
+    state["last_run"] = dt.datetime.now(TZ).isoformat()
+    save_state(state)
+
+    try:
+        delivered = deliver_report(
+            config,
+            report_path,
+            no_email=args.no_email,
+            no_deliver=args.no_deliver,
+            subject_suffix=subject_suffix,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"delivery failed: {exc}", file=sys.stderr)
+        print("report is saved; rerun with --deliver-only to retry delivery", file=sys.stderr)
+        return 1
+    if delivered:
+        state["last_delivered"] = today_str
+        state["initial_delivered"] = True
+        save_state(state)
+        store.mark_report_delivered(conn, today_str)
     return 0
 
 

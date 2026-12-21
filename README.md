@@ -12,6 +12,7 @@ cninfo-brief/
 ├─ run_brief.py                  主流程：抓取 → 提取文本 → AI 分析 → 报告/HTML/RSS → 邮件/Webhook
 ├─ fetch_cninfo.py               巨潮资讯公告查询（公开接口，无需 Key）
 ├─ market_data.py                东方财富公开行情/板块数据（可选，失败不阻塞）
+├─ store.py                      SQLite 数据库：公告库、行情快照、报告和每日更新统计
 ├─ download_text.py              下载公告 PDF 并用内置 pypdf 提取文本
 ├─ config.json                   公司、回溯天数、模型、邮件与 Webhook 配置
 ├─ .env.example                  本地测试用的环境变量模板
@@ -23,6 +24,7 @@ cninfo-brief/
 │  ├─ brief-deliver.yml          北京时间 08:00 自动投递（缺当天报告会先补分析）
 │  └─ pages.yml                  把 site/ 发布到 GitHub Pages（RSS 订阅源）
 ├─ data/                         公告 JSON、PDF、提取文本、增量状态 state.json
+│  └─ cninfo_brief.db            持久化 SQLite 数据库（随仓库提交）
 ├─ reports/                      Markdown 简报（当前含 2026-12-17 完整研究跟踪报告）
 └─ site/                         生成的 HTML 与 Atom/RSS 订阅源 feed.xml
 ```
@@ -91,14 +93,20 @@ https://<你的用户名>.github.io/<仓库名>/feed.xml
 1. `CNINFO Brief - Deliver (08:00 Asia/Shanghai)` 或 `CNINFO Brief - Analyze (00:30 Asia/Shanghai)` 的 **Run workflow** 测试；
 2. 确认报告和 `feed.xml` 已更新、邮件/Webhook 已收到。
 
+## 首次完整版与后续每日增量
+
+- **首次投递**：发送完整版研究跟踪报告（当前为 `reports/2026-12-17.md`），并标记 `initial_delivered`；如果当天已有增量报告，会合并到同一次完整版投递中。
+- **后续每日投递**：只读取数据库中尚未分析的新增公告，生成约 600—1200 字的简短增量更新报告，只分析新增内容及其对原有判断的影响，不重复完整历史。
+- **数据库**：`data/cninfo_brief.db` 保存公告元数据、提取文本（压缩）、东方财富行情快照、报告记录和每日统计；每次运行会更新数据库并随仓库提交。没有新增公告时生成简短的“今日无新增”通知。
+
 ## 自动运行时间
 
 GitHub Actions 使用 UTC，已按北京时间换算：
 
 | 工作流 | Cron（UTC） | 北京时间 | 作用 |
 |---|---|---|---|
-| `brief-analyze.yml` | `30 16 * * *` | 每天 00:30 | 抓取新公告、AI 分析、生成报告与 feed，不投递 |
-| `brief-deliver.yml` | `0 0 * * *` | 每天 08:00 | 投递当天报告；没有当天报告时先补做分析再投递 |
+| `brief-analyze.yml` | `30 16 * * *` | 每天 00:30 | 抓取并写入数据库、对新增内容做简短 AI 增量分析、生成报告与 feed，不投递 |
+| `brief-deliver.yml` | `0 0 * * *` | 每天 08:00 | 首次投递完整版；之后投递当天增量报告，没有当天报告时先补做增量分析 |
 | `pages.yml` | 推送 `site/**` 时触发 | 自动 | 把 `site/` 发布为 GitHub Pages |
 
 说明：

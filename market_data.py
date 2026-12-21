@@ -138,4 +138,11 @@ def build_market_snapshot(config: dict) -> dict | None:
             snapshot["peers"][peer["name"]] = step
     if not snapshot["companies"] and not snapshot["peers"]:
         return None
+    last_dates = [
+        entry.get("period_return", {}).get("last_date")
+        for entry in snapshot["companies"].values()
+        if entry.get("period_return", {}).get("last_date")
+    ]
+    if last_dates:
+        snapshot["period"]["end"] = max(last_dates)
     return snapshot
