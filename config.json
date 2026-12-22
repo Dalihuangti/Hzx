@@ -17,6 +17,15 @@
       "plate": "sh",
       "secid": "1.688172",
       "benchmark": { "name": "半导体", "secid": "90.BK1036" }
+    },
+    {
+      "name": "均胜电子",
+      "code": "600699",
+      "orgId": "gssh0600699",
+      "column": "sse",
+      "plate": "sh",
+      "secid": "1.600699",
+      "benchmark": { "name": "汽车零部件", "secid": "90.BK0481" }
     }
   ],
   "lookback_days": 30,
@@ -30,7 +39,7 @@
     "temperature": 0.3
   },
   "rss": {
-    "title": "巨潮资讯 A 股动态简报（大金重工 / 燕东微）",
+    "title": "巨潮资讯 A 股动态简报（大金重工 / 燕东微 / 均胜电子）",
     "link": "https://dalihuangti.github.io/Hzx/feed.xml",
     "description": "基于巨潮资讯网公开公告的 AI 初步分析简报"
   },

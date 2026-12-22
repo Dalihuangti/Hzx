@@ -8,3 +8,4 @@ data/text/
 data/announcements_*.json
 data/fetch.log
 data/state.json.tmp
+data/holdings.json
